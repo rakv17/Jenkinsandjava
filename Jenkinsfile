@@ -12,7 +12,9 @@ pipeline {
                 withSonarQubeEnv('SonarQube') {
                     sh """
                     ${SONAR_HOME}/bin/sonar-scanner \
-                    -Dsonar.projectKey=Jenkinsandjava
+                    -Dsonar.projectKey=Jenkinsandjava \
+                    -Dsonar.projectName=Jenkinsandjava \
+                    -Dsonar.sources=.
                     """
                 }
             }
