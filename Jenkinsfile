@@ -1,4 +1,5 @@
 
+
 pipeline {
     agent any
 
@@ -12,8 +13,6 @@ pipeline {
 
         IMAGE_TAG = "${BUILD_NUMBER}"
         IMAGE_URI = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO_NAME}:${BUILD_NUMBER}"
-
-        PATH = "/usr/bin:/usr/local/bin:${env.PATH}"
     }
 
     stages {
@@ -47,45 +46,80 @@ pipeline {
             }
         }
 
-        stage('Podman Build') {
+        stage('Stash Source Code') {
             steps {
-                sh '''
-                    podman --cgroup-manager=cgroupfs build -t "$IMAGE_URI" .
-                '''
+                stash(
+                    name: 'project-source',
+                    includes: '**',
+                    excludes: '.git/**,target/**'
+                )
             }
         }
 
-        stage('Trivy Scan') {
+        stage('Podman Build on Slave') {
             steps {
-                sh '''
-                    echo "Checking Trivy installation..."
-                    which trivy
-                    trivy --version
+                script {
+                    node('slave 1') {
+                        deleteDir()
+                        unstash 'project-source'
 
-                    trivy image \
-                    --exit-code 1 \
-                    --severity HIGH,CRITICAL \
-                    "$IMAGE_URI"
-                '''
+                        sh '''
+                            echo "Checking Podman..."
+                            podman --version
+
+                            echo "Building image..."
+                            podman --cgroup-manager=cgroupfs build \
+                            -t "$IMAGE_URI" .
+                        '''
+                    }
+                }
             }
         }
 
-        stage('Login to ECR') {
+        stage('Trivy Scan on Slave') {
             steps {
-                sh '''
-                    aws ecr get-login-password --region "$AWS_REGION" |
-                    podman login \
-                    --username AWS \
-                    --password-stdin "$ECR_REGISTRY"
-                '''
+                script {
+                    node('slave 1') {
+                        sh '''
+                            echo "Checking Trivy..."
+                            /usr/bin/trivy --version
+
+                            echo "Scanning image..."
+                            /usr/bin/trivy image \
+                            --exit-code 1 \
+                            --severity HIGH,CRITICAL \
+                            "$IMAGE_URI"
+                        '''
+                    }
+                }
             }
         }
 
-        stage('Push Image to ECR') {
+        stage('Login to ECR on Slave') {
             steps {
-                sh '''
-                    podman push "$IMAGE_URI"
-                '''
+                script {
+                    node('slave 1') {
+                        sh '''
+                            aws ecr get-login-password \
+                            --region "$AWS_REGION" |
+                            podman login \
+                            --username AWS \
+                            --password-stdin "$ECR_REGISTRY"
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Push Image to ECR from Slave') {
+            steps {
+                script {
+                    node('slave 1') {
+                        sh '''
+                            podman push "$IMAGE_URI"
+                        '''
+                    }
+                }
             }
         }
 
