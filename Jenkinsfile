@@ -12,6 +12,8 @@ pipeline {
 
         IMAGE_TAG = "${BUILD_NUMBER}"
         IMAGE_URI = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO_NAME}:${BUILD_NUMBER}"
+
+        PATH = "/usr/bin:/usr/local/bin:${env.PATH}"
     }
 
     stages {
@@ -56,7 +58,11 @@ pipeline {
         stage('Trivy Scan') {
             steps {
                 sh '''
-                    /usr/local/bin/trivy image \
+                    echo "Checking Trivy installation..."
+                    which trivy
+                    trivy --version
+
+                    trivy image \
                     --exit-code 1 \
                     --severity HIGH,CRITICAL \
                     "$IMAGE_URI"
@@ -110,3 +116,4 @@ pipeline {
         }
     }
 }
+
