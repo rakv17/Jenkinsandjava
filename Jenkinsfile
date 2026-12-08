@@ -1,27 +1,40 @@
+
 pipeline {
     agent any
 
     environment {
-        SONAR_HOME = tool 'SonarScanner'
-
         AWS_REGION = 'eu-north-1'
         AWS_ACCOUNT_ID = '136127963495'
         ECR_REPO_NAME = 'test-project1'
+        EKS_CLUSTER_NAME = 'test-project1-cluster'
 
-        IMAGE_URI = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO_NAME}:latest"
+        ECR_REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+        IMAGE_TAG = "${BUILD_NUMBER}"
+        IMAGE_URI = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO_NAME}:${BUILD_NUMBER}"
     }
 
     stages {
 
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
         stage('SonarQube Scan') {
             steps {
-                withSonarQubeEnv('SonarQube') {
-                    sh """
-                    ${SONAR_HOME}/bin/sonar-scanner \
-                    -Dsonar.projectKey=Jenkinsandjava \
-                    -Dsonar.projectName=Jenkinsandjava \
-                    -Dsonar.sources=.
-                    """
+                script {
+                    def sonarHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('SonarQube') {
+                        sh """
+                            ${sonarHome}/bin/sonar-scanner \
+                            -Dsonar.projectKey=Jenkinsandjava \
+                            -Dsonar.projectName=Jenkinsandjava \
+                            -Dsonar.sources=.
+                        """
+                    }
                 }
             }
         }
@@ -34,14 +47,67 @@ pipeline {
 
         stage('Podman Build') {
             steps {
-                sh 'podman build -t ${IMAGE_URI} .'
+                sh '''
+                    podman build -t "$IMAGE_URI" .
+                '''
             }
         }
 
         stage('Trivy Scan') {
             steps {
-                sh 'trivy image ${IMAGE_URI}'
+                sh '''
+                    trivy image \
+                    --exit-code 1 \
+                    --severity HIGH,CRITICAL \
+                    "$IMAGE_URI"
+                '''
+            }
+        }
+
+        stage('Login to ECR') {
+            steps {
+                sh '''
+                    aws ecr get-login-password --region "$AWS_REGION" |
+                    podman login \
+                    --username AWS \
+                    --password-stdin "$ECR_REGISTRY"
+                '''
+            }
+        }
+
+        stage('Push Image to ECR') {
+            steps {
+                sh '''
+                    podman push "$IMAGE_URI"
+                '''
+            }
+        }
+
+        stage('Deploy to EKS') {
+            steps {
+                sh '''
+                    aws eks update-kubeconfig \
+                    --region "$AWS_REGION" \
+                    --name "$EKS_CLUSTER_NAME"
+
+                    sed "s|__IMAGE_URI__|$IMAGE_URI|g" \
+                    k8s/deployment.yaml | kubectl apply -f -
+
+                    kubectl rollout status deployment/java-app \
+                    --timeout=180s
+                '''
             }
         }
     }
+
+    post {
+        success {
+            echo 'CI/CD Pipeline completed successfully!'
+        }
+
+        failure {
+            echo 'CI/CD Pipeline failed. Check Console Output.'
+        }
+    }
 }
+
