@@ -1,5 +1,6 @@
 
 
+
 pipeline {
     agent any
 
@@ -16,7 +17,6 @@ pipeline {
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 checkout scm
@@ -94,8 +94,6 @@ pipeline {
 
                             echo "Pushing image to ECR..."
                             podman push "$IMAGE_URI"
-
-                            echo "Image pushed successfully!"
                         '''
                     }
                 }
@@ -107,6 +105,8 @@ pipeline {
                 sh '''
                     echo "Updating EKS kubeconfig..."
 
+                    /usr/local/bin/kubectl version --client
+
                     aws eks update-kubeconfig \
                         --region "$AWS_REGION" \
                         --name "$EKS_CLUSTER_NAME"
@@ -114,12 +114,21 @@ pipeline {
                     echo "Deploying application..."
 
                     sed "s|__IMAGE_URI__|$IMAGE_URI|g" \
-                        k8s/deployment.yaml | kubectl apply -f -
+                        deployment.yaml | /usr/local/bin/kubectl apply -f -
 
                     echo "Checking deployment rollout..."
 
-                    kubectl rollout status deployment/java-app \
+                    /usr/local/bin/kubectl rollout status \
+                        deployment/test-project1 \
                         --timeout=180s
+
+                    echo "Checking pods..."
+
+                    /usr/local/bin/kubectl get pods
+
+                    echo "Checking services..."
+
+                    /usr/local/bin/kubectl get services
                 '''
             }
         }
