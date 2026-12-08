@@ -59,7 +59,7 @@ pipeline {
         stage('Podman Build on Slave') {
             steps {
                 script {
-                    node('slave 1') {
+                    node('label1') {
                         deleteDir()
                         unstash 'project-source'
 
@@ -67,7 +67,6 @@ pipeline {
                             echo "Checking Podman..."
                             podman --version
 
-                            echo "Building image..."
                             podman --cgroup-manager=cgroupfs build \
                             -t "$IMAGE_URI" .
                         '''
@@ -79,12 +78,11 @@ pipeline {
         stage('Trivy Scan on Slave') {
             steps {
                 script {
-                    node('slave 1') {
+                    node('label1') {
                         sh '''
                             echo "Checking Trivy..."
                             /usr/bin/trivy --version
 
-                            echo "Scanning image..."
                             /usr/bin/trivy image \
                             --exit-code 1 \
                             --severity HIGH,CRITICAL \
@@ -98,7 +96,7 @@ pipeline {
         stage('Login to ECR on Slave') {
             steps {
                 script {
-                    node('slave 1') {
+                    node('label1') {
                         sh '''
                             aws ecr get-login-password \
                             --region "$AWS_REGION" |
@@ -114,7 +112,7 @@ pipeline {
         stage('Push Image to ECR from Slave') {
             steps {
                 script {
-                    node('slave 1') {
+                    node('label1') {
                         sh '''
                             podman push "$IMAGE_URI"
                         '''
