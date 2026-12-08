@@ -56,7 +56,7 @@ pipeline {
             }
         }
 
-        stage('Podman Build on Slave') {
+        stage('Build, Scan and Push to ECR on Slave') {
             steps {
                 script {
                     node('label1') {
@@ -67,54 +67,35 @@ pipeline {
                             echo "Checking Podman..."
                             podman --version
 
+                            echo "Building image..."
                             podman --cgroup-manager=cgroupfs build \
-                            -t "$IMAGE_URI" .
-                        '''
-                    }
-                }
-            }
-        }
+                                -t "$IMAGE_URI" .
 
-        stage('Trivy Scan on Slave') {
-            steps {
-                script {
-                    node('label1') {
-                        sh '''
+                            echo "Exporting image to TAR..."
+                            podman save \
+                                --format docker-archive \
+                                -o image.tar "$IMAGE_URI"
+
                             echo "Checking Trivy..."
                             /usr/bin/trivy --version
 
+                            echo "Scanning image..."
                             /usr/bin/trivy image \
-                            --exit-code 1 \
-                            --severity HIGH,CRITICAL \
-                            "$IMAGE_URI"
-                        '''
-                    }
-                }
-            }
-        }
+                                --input image.tar \
+                                --exit-code 1 \
+                                --severity HIGH,CRITICAL
 
-        stage('Login to ECR on Slave') {
-            steps {
-                script {
-                    node('label1') {
-                        sh '''
+                            echo "Logging in to ECR..."
                             aws ecr get-login-password \
-                            --region "$AWS_REGION" |
-                            podman login \
-                            --username AWS \
-                            --password-stdin "$ECR_REGISTRY"
-                        '''
-                    }
-                }
-            }
-        }
+                                --region "$AWS_REGION" |
+                                podman login \
+                                --username AWS \
+                                --password-stdin "$ECR_REGISTRY"
 
-        stage('Push Image to ECR from Slave') {
-            steps {
-                script {
-                    node('label1') {
-                        sh '''
+                            echo "Pushing image to ECR..."
                             podman push "$IMAGE_URI"
+
+                            echo "Image pushed successfully!"
                         '''
                     }
                 }
@@ -124,15 +105,21 @@ pipeline {
         stage('Deploy to EKS') {
             steps {
                 sh '''
+                    echo "Updating EKS kubeconfig..."
+
                     aws eks update-kubeconfig \
-                    --region "$AWS_REGION" \
-                    --name "$EKS_CLUSTER_NAME"
+                        --region "$AWS_REGION" \
+                        --name "$EKS_CLUSTER_NAME"
+
+                    echo "Deploying application..."
 
                     sed "s|__IMAGE_URI__|$IMAGE_URI|g" \
-                    k8s/deployment.yaml | kubectl apply -f -
+                        k8s/deployment.yaml | kubectl apply -f -
+
+                    echo "Checking deployment rollout..."
 
                     kubectl rollout status deployment/java-app \
-                    --timeout=180s
+                        --timeout=180s
                 '''
             }
         }
@@ -148,4 +135,5 @@ pipeline {
         }
     }
 }
+
 
