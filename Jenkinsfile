@@ -48,7 +48,7 @@ pipeline {
         stage('Podman Build') {
             steps {
                 sh '''
-                    podman build -t "$IMAGE_URI" .
+                    podman --cgroup-manager=cgroupfs build -t "$IMAGE_URI" .
                 '''
             }
         }
@@ -110,4 +110,3 @@ pipeline {
         }
     }
 }
-
